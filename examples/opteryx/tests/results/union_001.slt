@@ -1,0 +1,16 @@
+# Source: union_001.results_tests
+# Bug fix, difficult to test with other tests
+query TI rowsort
+SELECT name, id FROM $planets AS A
+    UNION
+    SELECT name, id FROM $planets AS B
+----
+Mercury	1
+Venus	2
+Earth	3
+Mars	4
+Jupiter	5
+Saturn	6
+Uranus	7
+Neptune	8
+Pluto	9

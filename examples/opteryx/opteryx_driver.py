@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""External-engine driver for sqllogictest-rs that runs queries through Opteryx.
+
+Wire it up via:
+
+    sqllogictest --engine external \
+        --external-engine-command-template "python3 examples/opteryx/opteryx_driver.py" \
+        path/to/tests/*.slt
+
+Protocol (see sqllogictest-engines/src/external.rs):
+  stdin  : stream of {"sql": "..."} JSON values
+  stdout : stream of {"result": [["c1","c2"], ...]} or {"err": "..."} JSON values
+
+One subprocess is spawned per .slt file; a single Opteryx Session is kept alive
+for the lifetime of the process so any session-local state (e.g. variables set
+via `let`) persists across queries within a file.
+"""
+
+from __future__ import annotations
+
+import decimal
+import json
+import math
+import os
+import sys
+from typing import Any, Iterable
+
+# Opteryx resolves connectors like `testdata.satellites` against the current
+# working directory. Allow callers to point at the opteryx-core checkout via
+# OPTERYX_HOME without baking a path into the driver.
+if "OPTERYX_HOME" in os.environ:
+    os.chdir(os.environ["OPTERYX_HOME"])
+
+import opteryx  # noqa: E402  — must come after chdir
+
+
+def _format_cell(value: Any) -> str:
+    """Format a single result cell per sqllogictest conventions.
+
+    sqllogictest expects every cell as a string. NULL becomes "NULL", empty
+    strings become "(empty)", floats are rendered with 3 decimals, and bytes
+    are decoded as UTF-8 (Opteryx returns string columns as bytes).
+    """
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("utf-8")
+        except UnicodeDecodeError:
+            value = value.decode("utf-8", errors="replace")
+    if isinstance(value, str):
+        return value if value else "(empty)"
+    if isinstance(value, decimal.Decimal):
+        return f"{float(value):.3f}"
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Inf" if value > 0 else "-Inf"
+        return f"{value:.3f}"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_format_cell(v) for v in value) + "]"
+    return str(value)
+
+
+def _rows_from_morsels(morsels: Iterable[Any]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for morsel in morsels:
+        if morsel is None:
+            continue
+        try:
+            table = morsel.to_arrow()
+        except AttributeError:
+            continue
+        for record in table.to_pylist():
+            rows.append([_format_cell(record[c]) for c in table.column_names])
+    return rows
+
+
+def _iter_json_values(stream):
+    """Yield JSON values from a binary stream.
+
+    The runner writes JSON values back-to-back without delimiters, so we feed
+    bytes to ``raw_decode`` until it produces a value, then advance. ``read1``
+    avoids blocking once a complete value is already available.
+    """
+    decoder = json.JSONDecoder()
+    buffer = ""
+    while True:
+        chunk = stream.read1(4096)
+        if not chunk:
+            if buffer.strip():
+                # Trailing garbage — surface it so the caller notices.
+                raise ValueError(f"unparsed input remained: {buffer!r}")
+            break
+        buffer += chunk.decode("utf-8")
+        while True:
+            stripped = buffer.lstrip()
+            if not stripped:
+                buffer = ""
+                break
+            try:
+                value, end = decoder.raw_decode(stripped)
+            except json.JSONDecodeError:
+                buffer = stripped
+                break
+            buffer = stripped[end:]
+            yield value
+
+
+def main() -> int:
+    session = opteryx.session()
+    out = sys.stdout
+
+    for message in _iter_json_values(sys.stdin.buffer):
+        sql = message.get("sql", "") if isinstance(message, dict) else ""
+        try:
+            morsels = list(session.execute_to_morsels(sql))
+            response = {"result": _rows_from_morsels(morsels)}
+        except Exception as exc:  # noqa: BLE001 — we report any engine error back.
+            response = {"err": f"{type(exc).__name__}: {exc}"}
+        out.write(json.dumps(response))
+        out.write("\n")
+        out.flush()
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
