@@ -197,7 +197,12 @@ def convert_one(path: pathlib.Path, session) -> tuple[str | None, str | None]:
     )
     sort_mode = "" if _has_top_level_order_by(sql) else " rowsort"
 
-    formatted_rows = ["\t".join(_format_cell(v) for v in row) for row in rows]
+    formatted = [[_format_cell(v) for v in row] for row in rows]
+    if sort_mode:
+        # sqllogictest's `rowsort` sorts the engine output but expects the
+        # ``.slt`` to already be in sorted order — pre-sort to match.
+        formatted.sort()
+    formatted_rows = [" ".join(cells) for cells in formatted]
 
     sql_block = sql.rstrip(";").rstrip()
     parts: list[str] = []

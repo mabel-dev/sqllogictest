@@ -17,16 +17,64 @@ within a `.slt` file.
 
 ## Running
 
-Make sure the `opteryx` package is importable. If you have a source checkout,
-point `PYTHONPATH` at it:
+Set `PYTHONPATH` so `import opteryx` works, and `OPTERYX_HOME` so relative
+connector paths like `testdata/satellites` resolve. Then point sqllogictest
+at one or more `.slt` files:
 
 ```sh
-PYTHONPATH=/path/to/opteryx-core \
-  cargo run --release -p sqllogictest-bin -- \
-    --engine external \
-    --external-engine-command-template "python3 examples/opteryx/opteryx_driver.py" \
-    examples/opteryx/smoke.slt
+export OPTERYX_HOME=/path/to/opteryx-core
+export PYTHONPATH=$OPTERYX_HOME
+
+cargo run --release -p sqllogictest-bin -- \
+  --engine external \
+  --external-engine-command-template "python3 examples/opteryx/opteryx_driver.py" \
+  'examples/opteryx/tests/results/*.slt'
 ```
+
+## Converting Opteryx's `.results_tests` fixtures
+
+Opteryx ships hand-curated SQL/expected-result pairs under
+`tests/integration/sql_battery/test_data/tests/results/`. The conversion
+script reads them, runs each query through Opteryx as the oracle (to
+disambiguate column ordering, which the JSON does not encode), and emits
+matching `.slt` files:
+
+```sh
+PYTHONPATH=$OPTERYX_HOME OPTERYX_HOME=$OPTERYX_HOME \
+  python3 examples/opteryx/convert_results_tests.py \
+    --src "$OPTERYX_HOME/tests/integration/sql_battery/test_data/tests/results" \
+    --dest examples/opteryx/tests/results
+```
+
+Tests that error in Opteryx, fail to parse, or whose values disagree with
+the recorded JSON are skipped with a reason — this is intentional, the
+script never fabricates expected output.
+
+## Converting Opteryx's `.run_tests` files
+
+The run-only battery (one SQL statement per line, success-only checking)
+converts to `statement ok` / `statement error` records. The converter
+validates each statement against current Opteryx so the resulting `.slt`
+file is a *snapshot* of present behavior — passing queries land as
+`statement ok`, currently-failing queries land as
+`statement error <ExceptionClass>`. Both directions of regression
+(previously-passing query starts failing, or known-broken query starts
+passing) become test failures.
+
+Crash recovery is built in: if Opteryx segfaults on a particular statement,
+the worker is respawned past the offending line and that statement is
+emitted as a comment.
+
+```sh
+PYTHONPATH=$OPTERYX_HOME OPTERYX_HOME=$OPTERYX_HOME \
+  python3 examples/opteryx/convert_run_tests.py \
+    --src "$OPTERYX_HOME/tests/integration/sql_battery/test_data/tests" \
+    --dest examples/opteryx/tests/run_only \
+    --exclude clickbench --exclude tpch_data
+```
+
+The `clickbench` and `tpch_data` files are external benchmarks and stay in
+opteryx-core (driven by `make tpch` and the dedicated benchmark harnesses).
 
 ## Cell formatting
 

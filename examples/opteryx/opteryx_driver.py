@@ -32,6 +32,19 @@ if "OPTERYX_HOME" in os.environ:
     os.chdir(os.environ["OPTERYX_HOME"])
 
 import opteryx  # noqa: E402  — must come after chdir
+from opteryx.connectors import register_workspace  # noqa: E402
+from opteryx.connectors.local_store_connector import LocalStoreConnector  # noqa: E402
+
+# Per-process scratch workspace named ``ws`` so CTAS tests have somewhere to
+# write. Each ``.slt`` file gets its own subprocess and therefore its own
+# clean directory; cleanup happens when the process exits.
+import atexit  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+
+_WS_ROOT = tempfile.mkdtemp(prefix="opteryx-slt-ws-")
+atexit.register(lambda: shutil.rmtree(_WS_ROOT, ignore_errors=True))
+register_workspace("ws", LocalStoreConnector, store_root=_WS_ROOT)
 
 
 def _format_cell(value: Any) -> str:
@@ -118,11 +131,16 @@ def main() -> int:
 
     for message in _iter_json_values(sys.stdin.buffer):
         sql = message.get("sql", "") if isinstance(message, dict) else ""
-        try:
-            morsels = list(session.execute_to_morsels(sql))
-            response = {"result": _rows_from_morsels(morsels)}
-        except Exception as exc:  # noqa: BLE001 — we report any engine error back.
-            response = {"err": f"{type(exc).__name__}: {exc}"}
+        # The CLI emits a per-file ``DROP DATABASE <name>`` for postgres/mysql
+        # multi-tenancy. Opteryx has no such concept; treat as a no-op.
+        if sql.strip().upper().startswith("DROP DATABASE"):
+            response = {"result": []}
+        else:
+            try:
+                morsels = list(session.execute_to_morsels(sql))
+                response = {"result": _rows_from_morsels(morsels)}
+            except Exception as exc:  # noqa: BLE001 — we report any engine error back.
+                response = {"err": f"{type(exc).__name__}: {exc}"}
         out.write(json.dumps(response))
         out.write("\n")
         out.flush()
