@@ -33,7 +33,7 @@ def main() -> int:
 
     import opteryx  # noqa: E402 — must follow chdir.
 
-    session = opteryx.session()
+    session = opteryx.session(memberships=["Apollo 11", "opteryx"])
     out = sys.stdout
 
     lines = args.path.read_text(encoding="utf-8").splitlines()

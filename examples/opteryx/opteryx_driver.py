@@ -125,16 +125,38 @@ def _iter_json_values(stream):
             yield value
 
 
+def _new_session():
+    # Membership "Apollo 11" unlocks visibility-filtered datasets like
+    # ``testdata.astronauts``; matches what the Python shape harness uses.
+    return opteryx.session(memberships=["Apollo 11", "opteryx"])
+
+
+# A statement whose body is exactly this marker tells the driver to discard
+# the current session and start a fresh one. Used by the shape-test converter
+# at crash boundaries so the slt sees the same per-session state the
+# validator did.
+SESSION_RESET_MARKER = "/* @@opteryx-driver: reset-session */"
+
+
 def main() -> int:
-    session = opteryx.session()
+    session = _new_session()
     out = sys.stdout
 
     for message in _iter_json_values(sys.stdin.buffer):
         sql = message.get("sql", "") if isinstance(message, dict) else ""
+        stripped = sql.strip()
+        # Driver-level directives.
+        if stripped == SESSION_RESET_MARKER:
+            session = _new_session()
+            response = {"result": []}
+            out.write(json.dumps(response))
+            out.write("\n")
+            out.flush()
+            continue
         # The CLI emits per-file ``CREATE DATABASE`` / ``DROP DATABASE``
         # statements for postgres/mysql multi-tenancy. Opteryx has no such
         # concept; treat both as no-ops.
-        upper = sql.strip().upper()
+        upper = stripped.upper()
         if upper.startswith("DROP DATABASE") or upper.startswith("CREATE DATABASE"):
             response = {"result": []}
         else:

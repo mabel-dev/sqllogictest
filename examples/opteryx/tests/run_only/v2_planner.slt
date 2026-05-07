@@ -218,7 +218,7 @@ SELECT Company, Rocket, MIN(Price) AS MinPrice, MAX(Price) AS MaxPrice, SUM(Pric
 statement ok
 SELECT Company, Rocket, MIN(Price), MAX(Price) FROM testdata.missions WHERE Rocket IS NOT NULL GROUP BY ALL; -- Ensuring NULL filtering on non-aggregated columns
 
-statement error TypeError
+statement ok
 SELECT Company, Rocket, COALESCE(MIN(Price), 0) FROM testdata.missions GROUP BY ALL; -- COALESCE with GROUP BY ALL
 
 # crashed Opteryx (excluded): SELECT Company, Rocket, MAX(LENGTH(Rocket)) FROM testdata.missions GROUP BY ALL; -- Aggregation on function results

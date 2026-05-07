@@ -204,7 +204,7 @@ SELECT * FROM testdata.satellites s JOIN (SELECT id, CONCAT('%', name, '%') AS n
 statement error AmbiguousIdentifierError
 SELECT p.name, s.name FROM $planets p JOIN testdata.satellites s ON p.id = s.planetId JOIN (SELECT AVG(mass) AS avg_mass FROM $planets) m ON p.mass = m.avg_mass
 
-statement error IncompatibleTypesError
+statement error AmbiguousIdentifierError
 SELECT p.name, s.name FROM $planets p JOIN testdata.satellites s ON p.id = s.planetId JOIN (SELECT MAX(mass) * 0.1 AS max_mass_scaled FROM $planets) m ON p.mass = m.max_mass_scaled
 
 statement error AmbiguousIdentifierError

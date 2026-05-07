@@ -93,9 +93,37 @@ query shape - 20
 SELECT * FROM $planets
 ```
 
-This is the preferred migration target for the Python `test_shapes_*`
-batteries when their queries grow too noisy to convert as full
-`query`-with-results records.
+All of the Opteryx `test_shapes_*` batteries (other than `test_shapes_basic.py`,
+which `make q` runs in opteryx-core) have been migrated to `tests/shapes/*.slt`
+using this directive. `test_casts_battery.py` is migrated alongside them.
+
+## Converting `test_shapes_*.py` / `test_casts_battery.py`
+
+Each module exposes a `STATEMENTS` list of `(sql, rows, cols, exception_or_None)`
+tuples. The converter is a pure text transform (no live execution), so it
+runs in seconds:
+
+```sh
+PYTHONPATH=$OPTERYX_HOME \
+  python3 examples/opteryx/convert_shape_tests.py \
+    --src-dir "$OPTERYX_HOME/tests/integration/sql_battery" \
+    --dest examples/opteryx/tests/shapes
+```
+
+Validation happens at slt-run time. When current Opteryx behavior diverges
+from a recorded expectation, run sqllogictest with `--override` against the
+file to snapshot the new behavior:
+
+```sh
+./target/release/sqllogictest --engine external \
+  --external-engine-command-template "python3 examples/opteryx/opteryx_driver.py" \
+  --override examples/opteryx/tests/shapes/<file>.slt
+```
+
+Volatile bits in error messages (UUIDs in `(QID:...)`, embedded timestamps,
+list-literal orderings) need to be stripped to a stable substring after
+`--override`, since they change every run. The current shape suite has these
+already normalized in place.
 
 ## Running the suite
 
