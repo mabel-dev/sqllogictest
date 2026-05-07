@@ -98,6 +98,16 @@ pub enum QueryExpect<T: ColumnType> {
         label: Option<String>,
         results: Vec<String>,
     },
+    /// Query should succeed and return a result of the given shape (row count
+    /// and column count). Values are not inspected. Either dimension may be
+    /// `None`, meaning "don't check this dimension".
+    ///
+    /// Spelled in the test file as `query shape <rows> [<cols>]`. To assert
+    /// only the column count, use `query shape - <cols>`.
+    Shape {
+        rows: Option<u64>,
+        cols: Option<u64>,
+    },
     /// Query should fail with the given error message.
     Error(ExpectedError),
 }
@@ -283,6 +293,17 @@ impl<T: ColumnType> std::fmt::Display for Record<T> {
                             write!(f, " {label}")?;
                         }
                     }
+                    QueryExpect::Shape { rows, cols } => {
+                        write!(f, "shape")?;
+                        write!(
+                            f,
+                            " {}",
+                            rows.map(|r| r.to_string()).unwrap_or_else(|| "-".into())
+                        )?;
+                        if let Some(cols) = cols {
+                            write!(f, " {cols}")?;
+                        }
+                    }
                     QueryExpect::Error(err) => err.fmt_inline(f)?,
                 }
                 if let Some(retry) = retry {
@@ -305,6 +326,11 @@ impl<T: ColumnType> std::fmt::Display for Record<T> {
 
                         // query always ends with a blank line
                         writeln!(f)?
+                    }
+                    QueryExpect::Shape { .. } => {
+                        // shape records do not have a body — the final newline comes from
+                        // the writeln! that prints the sql line, and the inter-record join
+                        // adds the separator blank line. Don't emit an extra newline here.
                     }
                     QueryExpect::Error(err) => err.fmt_multiline(f)?,
                 }
@@ -879,6 +905,13 @@ fn parse_inner<T: ColumnType>(loc: &Location, script: &str) -> Result<Vec<Record
                             (QueryExpect::Error(error), &[][..])
                         }
                     }
+                    // `query shape <rows> [<cols>]` — assert dimensions only, ignore values.
+                    // Either `<rows>` or `<cols>` may be `-` to skip checking that dimension.
+                    ["shape", shape_args @ ..] => {
+                        let (rows, cols) = parse_shape_args(shape_args)
+                            .map_err(|kind| kind.at(loc.clone()))?;
+                        (QueryExpect::Shape { rows, cols }, &[][..])
+                    }
                     [type_str, res @ ..] => {
                         // query <type-string> [<sort-mode>] [<label>] [retry <attempts> backoff <backoff>]
                         let types = type_str
@@ -933,6 +966,13 @@ fn parse_inner<T: ColumnType>(loc: &Location, script: &str) -> Result<Vec<Record
                                 }
                                 results.push(line.to_string());
                             }
+                        }
+                        // shape records have no body — `----` after them is invalid.
+                        QueryExpect::Shape { .. } => {
+                            return Err(ParseErrorKind::InvalidLine(
+                                "`query shape` records must not have a `----` body".into(),
+                            )
+                            .at(loc.clone()));
                         }
                         // If no inline error message is specified, it might be a multiline error.
                         QueryExpect::Error(e) => {
@@ -1167,6 +1207,27 @@ fn parse_multiline_error<'a>(
 /// ```text
 /// ... retry 3 backoff 1s
 /// ```
+/// Parse the args of `query shape <rows> [<cols>]`. Either dimension may be
+/// `-` to skip checking it. Returns (rows, cols).
+fn parse_shape_args(tokens: &[&str]) -> Result<(Option<u64>, Option<u64>), ParseErrorKind> {
+    fn parse_dim(tok: &str) -> Result<Option<u64>, ParseErrorKind> {
+        if tok == "-" {
+            Ok(None)
+        } else {
+            tok.parse::<u64>()
+                .map(Some)
+                .map_err(|_| ParseErrorKind::InvalidNumber(tok.into()))
+        }
+    }
+    match tokens {
+        [rows] => Ok((parse_dim(rows)?, None)),
+        [rows, cols] => Ok((parse_dim(rows)?, parse_dim(cols)?)),
+        _ => Err(ParseErrorKind::InvalidLine(
+            "`query shape` requires <rows> or <rows> <cols>".into(),
+        )),
+    }
+}
+
 fn parse_retry_config(tokens: &[&str]) -> Result<Option<RetryConfig>, ParseErrorKind> {
     if tokens.is_empty() {
         return Ok(None);
@@ -1264,6 +1325,11 @@ mod tests {
     #[test]
     fn test_basic() {
         parse_roundtrip::<DefaultColumnType>("../tests/slt/basic.slt")
+    }
+
+    #[test]
+    fn test_shape() {
+        parse_roundtrip::<DefaultColumnType>("../tests/slt/shape.slt")
     }
 
     #[test]

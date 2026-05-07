@@ -362,6 +362,13 @@ pub enum TestErrorKind {
     },
     #[error("let failed: {err}\n[SQL] {sql}")]
     LetFail { sql: String, err: LetError },
+    #[error("query shape mismatch ({dimension}): expected {expected}, got {actual}\n[SQL] {sql}")]
+    QueryShapeMismatch {
+        sql: String,
+        dimension: &'static str,
+        expected: u64,
+        actual: u64,
+    },
 }
 
 impl From<ParseError> for TestError {
@@ -969,7 +976,7 @@ impl<D: AsyncDB, M: MakeConnection<Conn = D>> Runner<D, M> {
 
                 let sort_mode = match expected {
                     QueryExpect::Results { sort_mode, .. } => sort_mode,
-                    QueryExpect::Error(_) => None,
+                    QueryExpect::Shape { .. } | QueryExpect::Error(_) => None,
                 }
                 .or(self.sort_mode);
 
@@ -1203,6 +1210,31 @@ impl<D: AsyncDB, M: MakeConnection<Conn = D>> Runner<D, M> {
                     .at(loc))
                 }
                 QueryExpect::Results { .. } => {}
+                QueryExpect::Shape { rows, cols } => {
+                    // Engine returned no tabular output — treat as 0x0.
+                    if let Some(expected) = rows {
+                        if expected != 0 {
+                            return Err(TestErrorKind::QueryShapeMismatch {
+                                sql: sql.clone(),
+                                dimension: "rows",
+                                expected,
+                                actual: 0,
+                            }
+                            .at(loc.clone()));
+                        }
+                    }
+                    if let Some(expected) = cols {
+                        if expected != 0 {
+                            return Err(TestErrorKind::QueryShapeMismatch {
+                                sql,
+                                dimension: "cols",
+                                expected,
+                                actual: 0,
+                            }
+                            .at(loc));
+                        }
+                    }
+                }
             },
             (
                 Record::Statement {
@@ -1291,13 +1323,39 @@ impl<D: AsyncDB, M: MakeConnection<Conn = D>> Runner<D, M> {
                             .at(loc));
                         }
                     }
-                    (Some(e), QueryExpect::Results { .. }) => {
+                    (Some(e), QueryExpect::Results { .. } | QueryExpect::Shape { .. }) => {
                         return Err(TestErrorKind::Fail {
                             sql,
                             err: Arc::clone(e),
                             kind: RecordKind::Query,
                         }
                         .at(loc));
+                    }
+                    (None, QueryExpect::Shape { rows: exp_rows, cols: exp_cols }) => {
+                        let actual_rows = rows.len() as u64;
+                        let actual_cols = rows.first().map(|r| r.len()).unwrap_or(0) as u64;
+                        if let Some(expected) = exp_rows {
+                            if actual_rows != expected {
+                                return Err(TestErrorKind::QueryShapeMismatch {
+                                    sql,
+                                    dimension: "rows",
+                                    expected,
+                                    actual: actual_rows,
+                                }
+                                .at(loc));
+                            }
+                        }
+                        if let Some(expected) = exp_cols {
+                            if actual_cols != expected {
+                                return Err(TestErrorKind::QueryShapeMismatch {
+                                    sql,
+                                    dimension: "cols",
+                                    expected,
+                                    actual: actual_cols,
+                                }
+                                .at(loc));
+                            }
+                        }
                     }
                     (
                         None,
@@ -1886,7 +1944,7 @@ pub fn update_record_with_output<T: ColumnType>(
             (Some(e), r) => {
                 let reference = match &r {
                     QueryExpect::Error(e) => Some(e),
-                    QueryExpect::Results { .. } => None,
+                    QueryExpect::Results { .. } | QueryExpect::Shape { .. } => None,
                 };
                 Some(Record::Query {
                     sql,
@@ -1935,6 +1993,20 @@ pub fn update_record_with_output<T: ColumnType>(
                             result_mode,
                             label,
                         },
+                        QueryExpect::Shape { rows: exp_rows, cols: exp_cols } => {
+                            // Preserve the user's intent — keep this as a shape record,
+                            // but rewrite dimensions to whatever the engine actually returned
+                            // for any dimension that was being checked.
+                            let actual_rows = results.len() as u64;
+                            let actual_cols = results
+                                .first()
+                                .map(|line| line.split(col_separator).count())
+                                .unwrap_or(0) as u64;
+                            QueryExpect::Shape {
+                                rows: exp_rows.map(|_| actual_rows),
+                                cols: exp_cols.map(|_| actual_cols),
+                            }
+                        }
                         QueryExpect::Error(_) => QueryExpect::Results {
                             results,
                             types,

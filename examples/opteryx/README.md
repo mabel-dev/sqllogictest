@@ -76,6 +76,41 @@ PYTHONPATH=$OPTERYX_HOME OPTERYX_HOME=$OPTERYX_HOME \
 The `clickbench` and `tpch_data` files are external benchmarks and stay in
 opteryx-core (driven by `make tpch` and the dedicated benchmark harnesses).
 
+## Shape-only assertions
+
+For queries where the *dimensions* matter but the values are too large or
+volatile to pin literally, use `query shape <rows> [<cols>]` (added to
+sqllogictest by this project — see the top-level README). [tests/shape.slt](tests/shape.slt)
+exercises it against `$planets`.
+
+```text
+# Asserts both dimensions.
+query shape 9 20
+SELECT * FROM $planets
+
+# Skip the row count, just check the column count.
+query shape - 20
+SELECT * FROM $planets
+```
+
+This is the preferred migration target for the Python `test_shapes_*`
+batteries when their queries grow too noisy to convert as full
+`query`-with-results records.
+
+## Running the suite
+
+The Makefile targets at the repo root wrap everything:
+
+```sh
+make opteryx-tests            # run the full suite
+make opteryx-tests-results    # only result-checking tests
+make opteryx-tests-run-only   # only run-only tests
+make opteryx-build            # (re)build the binary
+```
+
+Override `OPTERYX_HOME=/path/to/opteryx-core` if the checkout isn't a
+sibling directory, and `JOBS=N` for parallel runs.
+
 ## Cell formatting
 
 `_format_cell` in the driver applies sqllogictest conventions:

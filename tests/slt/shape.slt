@@ -1,0 +1,17 @@
+# Tests for the `query shape <rows> [<cols>]` directive.
+
+# Both dimensions: 3 rows × 1 col.
+query shape 3 1
+select * from example_basic
+
+# Just rows.
+query shape 3
+select * from example_basic
+
+# Skip rows, check cols only (3 cols).
+query shape - 3
+select * from example_sort
+
+# Both for the wider table.
+query shape 3 3
+select * from example_sort

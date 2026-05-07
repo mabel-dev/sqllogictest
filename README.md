@@ -73,6 +73,31 @@ SELECT * FROM foo;
 4 5
 ```
 
+### Extension: Run a query and check only its shape
+
+Sometimes you care that a query produces _N_ rows of _M_ columns but the values
+are too large or volatile to pin literally. Use `query shape <rows> [<cols>]`
+to assert dimensions without comparing values. Either dimension may be `-` to
+skip checking it.
+
+```text
+# Assert both dimensions: 9 rows × 20 columns.
+query shape 9 20
+SELECT * FROM planets;
+
+# Assert only the row count.
+query shape 9
+SELECT * FROM planets;
+
+# Skip the row check, only assert the column count.
+query shape - 20
+SELECT * FROM planets;
+```
+
+`query shape` records have no `----` body. The `--override` mode rewrites the
+expected dimensions to whatever the engine produces, the same way it refreshes
+`query` results.
+
 ### Extension: Ignore volatile parts of output
 
 You can use `<slt:ignore>` to skip the volatile parts of the output. This is helpful for e.g., testing the format

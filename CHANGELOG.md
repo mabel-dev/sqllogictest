@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+* parser/runner: Add `query shape <rows> [<cols>]` directive that asserts a
+  query's row and column counts without comparing values. Either dimension may
+  be `-` to skip it. Useful when results are too large or volatile to pin
+  literally.
+
 ## [0.29.1] - 2026-02-13
 
 * parser/runner: Add `let` record for binding query results to variables.

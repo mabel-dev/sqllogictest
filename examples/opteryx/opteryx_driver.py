@@ -131,9 +131,11 @@ def main() -> int:
 
     for message in _iter_json_values(sys.stdin.buffer):
         sql = message.get("sql", "") if isinstance(message, dict) else ""
-        # The CLI emits a per-file ``DROP DATABASE <name>`` for postgres/mysql
-        # multi-tenancy. Opteryx has no such concept; treat as a no-op.
-        if sql.strip().upper().startswith("DROP DATABASE"):
+        # The CLI emits per-file ``CREATE DATABASE`` / ``DROP DATABASE``
+        # statements for postgres/mysql multi-tenancy. Opteryx has no such
+        # concept; treat both as no-ops.
+        upper = sql.strip().upper()
+        if upper.startswith("DROP DATABASE") or upper.startswith("CREATE DATABASE"):
             response = {"result": []}
         else:
             try:
