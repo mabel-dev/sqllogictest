@@ -43,6 +43,7 @@ DEFAULT_MODULES = [
     "test_shapes_operators_expressions",
     "test_shapes_split",
     "test_casts_battery",
+    "test_exclude_arm",
 ]
 
 
